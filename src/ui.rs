@@ -11,7 +11,7 @@ const W_REG: f32 = 400.0;
 const W_MED: f32 = 500.0;
 const W_SEMI: f32 = 600.0;
 const W_BOLD: f32 = 700.0;
-use rune_kit::{ControlSize, Slider};
+use rune_kit::{ControlSize, Placement, Slider, Tooltip};
 use std::time::{SystemTime, UNIX_EPOCH};
 
 pub struct AppState {
@@ -35,6 +35,7 @@ pub struct AppState {
     pub gpu_available: bool,
     pub gpu_label: String,
     pub vcam: VcamStatus,
+    pub hovered_btn: Option<&'static str>,
     pub pending_bg_image: std::sync::Arc<std::sync::Mutex<Option<Option<std::path::PathBuf>>>>,
     pub waker: Option<Waker>,
 }
@@ -65,6 +66,7 @@ impl AppState {
             gpu_available: false,
             gpu_label: "Checking GPU…".into(),
             vcam: VcamStatus::default(),
+            hovered_btn: None,
             pending_bg_image: std::sync::Arc::new(std::sync::Mutex::new(None)),
             waker: None,
         }
@@ -461,6 +463,41 @@ pub fn view(s: &AppState, _cx: &mut Cx<AppState>) -> El {
         root = root.child(format_popup(s, &p));
     }
 
+    if let Some(key) = s.hovered_btn {
+        let tip_text = match key {
+            "vcam-btn" => {
+                if s.vcam.active {
+                    "Stop Virtual Camera"
+                } else if s.vcam.device_found {
+                    "Start Virtual Camera"
+                } else {
+                    "Enable Virtual Camera"
+                }
+            }
+            "privacy-btn" => {
+                if s.cam.privacy_mode {
+                    "Disable Privacy Mode"
+                } else {
+                    "Enable Privacy Mode"
+                }
+            }
+            "snapshot-btn" => "Save Snapshot (PNG)",
+            "usb-debug-btn" => "USB / UVC Debug",
+            _ => "",
+        };
+        if !tip_text.is_empty() {
+            let mut tip_layer = Vec::new();
+            Tooltip::new(format!("{key}-tip"))
+                .anchor_key(key)
+                .placement(Placement::Top)
+                .gutter(8.0)
+                .open(true)
+                .label(tip_text)
+                .build_overlay(&k, &mut tip_layer);
+            root = root.children(tip_layer);
+        }
+    }
+
     root
 }
 
@@ -727,6 +764,13 @@ fn bottom_bar(s: &AppState, p: &theme::Palette) -> El {
         .fill(if s.cam.privacy_mode { p.danger_soft } else { p.card })
         .border(1.0, if s.cam.privacy_mode { p.danger } else { p.border })
         .center()
+        .on_hover_change(|s: &mut AppState, on, _| {
+            if on {
+                s.hovered_btn = Some("privacy-btn");
+            } else if s.hovered_btn == Some("privacy-btn") {
+                s.hovered_btn = None;
+            }
+        })
         .on_press(|s: &mut AppState| {
             let next = !s.cam.privacy_mode;
             s.cam.privacy_mode = next;
@@ -748,6 +792,13 @@ fn bottom_bar(s: &AppState, p: &theme::Palette) -> El {
         .fill(p.card)
         .border(1.0, p.border)
         .center()
+        .on_hover_change(|s: &mut AppState, on, _| {
+            if on {
+                s.hovered_btn = Some("snapshot-btn");
+            } else if s.hovered_btn == Some("snapshot-btn") {
+                s.hovered_btn = None;
+            }
+        })
         .on_press(|s: &mut AppState| {
             match s.video.save_snapshot() {
                 Ok(path) => {
@@ -774,6 +825,13 @@ fn bottom_bar(s: &AppState, p: &theme::Palette) -> El {
         .fill(if s.active_tab == SidebarTab::More { p.accent_soft } else { p.card })
         .border(1.0, if s.active_tab == SidebarTab::More { p.accent } else { p.border })
         .center()
+        .on_hover_change(|s: &mut AppState, on, _| {
+            if on {
+                s.hovered_btn = Some("usb-debug-btn");
+            } else if s.hovered_btn == Some("usb-debug-btn") {
+                s.hovered_btn = None;
+            }
+        })
         .on_press(|s: &mut AppState| {
             s.active_tab = SidebarTab::More;
             if s.xu_entries.is_empty() {
@@ -796,6 +854,13 @@ fn bottom_bar(s: &AppState, p: &theme::Palette) -> El {
         .fill(if s.vcam.active { p.accent_soft } else { p.card })
         .border(1.0, if s.vcam.active { p.accent } else { p.border })
         .center()
+        .on_hover_change(|s: &mut AppState, on, _| {
+            if on {
+                s.hovered_btn = Some("vcam-btn");
+            } else if s.hovered_btn == Some("vcam-btn") {
+                s.hovered_btn = None;
+            }
+        })
         .on_press(|s: &mut AppState| s.toggle_vcam())
         .child(
             icon(&icons::VIRTUAL_CAM, 16.0)

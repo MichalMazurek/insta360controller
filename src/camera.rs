@@ -117,6 +117,7 @@ impl CameraHandle {
                 let mut dev = Insta360Device::discover();
                 let mut snap = dev.read_snapshot(None);
                 let mut saved_pre_deskview: Option<(i32, i32, i32)> = None;
+                let mut saved_pre_privacy: Option<(i32, i32, i32, VideoMode)> = None;
                 let _ = evt_tx.send(WorkerEvent::State(snap.clone()));
                 if let Some(ref info) = snap.info {
                     let _ = evt_tx.send(WorkerEvent::Log(log_entry(
@@ -372,9 +373,34 @@ impl CameraHandle {
                             log_result(&evt_tx, "XU2:16", &format!("filter={}", mode.label()), r);
                         }
                         WorkerCommand::SetPrivacy(enable) => {
+                            if enable && !snap.privacy_mode {
+                                let cur_pan = dev.get_ctrl(V4L2_CID_PAN_ABSOLUTE).unwrap_or(snap.pan);
+                                let cur_tilt = dev.get_ctrl(V4L2_CID_TILT_ABSOLUTE).unwrap_or(snap.tilt);
+                                let cur_zoom = dev.get_ctrl(V4L2_CID_ZOOM_ABSOLUTE).unwrap_or(snap.zoom);
+                                saved_pre_privacy = Some((cur_pan, cur_tilt, cur_zoom, snap.video_mode));
+                            }
                             let r = dev.set_privacy(enable);
                             snap.privacy_mode = enable;
-                            log_result(&evt_tx, "XU2:0F", &format!("privacy={enable}"), r);
+                            if !enable && r.is_ok() {
+                                std::thread::sleep(Duration::from_millis(250));
+                                let (pan, tilt, zoom, mode) = saved_pre_privacy
+                                    .take()
+                                    .unwrap_or((0, 0, 100, VideoMode::Normal));
+                                if mode != VideoMode::Normal {
+                                    if let Ok(settled) = dev.set_video_mode(mode) {
+                                        snap.video_mode = settled;
+                                    }
+                                }
+                                let _ = dev.set_ctrl(V4L2_CID_PAN_ABSOLUTE, pan);
+                                let _ = dev.set_ctrl(V4L2_CID_TILT_ABSOLUTE, tilt);
+                                let _ = dev.set_ctrl(V4L2_CID_ZOOM_ABSOLUTE, zoom);
+                                snap.pan = pan;
+                                snap.tilt = tilt;
+                                snap.zoom = zoom;
+                                push_log(&evt_tx, "XU2:0F", "OK  privacy=false (cleared & restored PTZ)", false);
+                            } else {
+                                log_result(&evt_tx, "XU2:0F", &format!("privacy={enable}"), r);
+                            }
                         }
                         WorkerCommand::SetMicMute(muted) => {
                             if let Some(ref src) = snap.mic_source {
@@ -426,9 +452,11 @@ impl CameraHandle {
 
                     if refresh_after {
                         let keep_dv = snap.deskview_tilt_deg;
+                        let keep_priv = snap.privacy_mode;
                         std::thread::sleep(Duration::from_millis(120));
                         snap = dev.read_snapshot(Some(snap.video_mode));
                         snap.deskview_tilt_deg = keep_dv;
+                        snap.privacy_mode = keep_priv;
                     }
                     let _ = evt_tx.send(WorkerEvent::State(snap.clone()));
                     waker();
@@ -623,9 +651,8 @@ impl Insta360Device {
         if let Ok(fm) = self.xu_get_cur(u.extension_unit2_id, 0x16) {
             s.filter_mode = FilterMode::from_u8(fm.first().copied().unwrap_or(0));
         }
-        if let Ok(pm) = self.xu_get_cur(u.extension_unit2_id, 0x0f) {
-            s.privacy_mode = pm.get(1).copied().unwrap_or(0) != 0;
-        }
+        // NOTE: XU2:0x0f GET_CUR on Link 2 FW v3.2.7.8_build2 returns stale bytes from a shared
+        // firmware buffer, so privacy_mode is tracked in software instead of polled here.
         s
     }
 
@@ -743,12 +770,17 @@ impl Insta360Device {
 
     fn set_privacy(&self, enable: bool) -> Result<(), String> {
         let xu2 = self.units().extension_unit2_id;
-        let len = self.xu_get_len(xu2, 0x0f).unwrap_or(1) as usize;
+        let len = self.xu_get_len(xu2, 0x0f).unwrap_or(2) as usize;
         if len >= 2 {
-            let mut cur = self.xu_get_cur(xu2, 0x0f).unwrap_or_else(|_| vec![0x02, 0x00]);
-            cur[0] = 0x02;
-            cur[1] = u8::from(enable);
-            self.xu_set_cur(xu2, 0x0f, &cur)
+            // Link 2 FW v3.2.7.8_build2: XU2:0x0f is write-only (GET_CUR leaks stale bytes).
+            // Writing [0x02, 0x01] engages privacy sleep; writing [0x02, 0x00] left byte[0]=0x02
+            // stuck in privacy mode, so disabling sends [0x00, 0x00] followed by PTZ restore.
+            let mut buf = vec![0u8; len];
+            if enable {
+                buf[0] = 0x02;
+                buf[1] = 0x01;
+            }
+            self.xu_set_cur(xu2, 0x0f, &buf)
         } else {
             self.xu_set_cur(xu2, 0x0f, &[u8::from(enable)])
         }
