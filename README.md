@@ -24,6 +24,8 @@ A native, GPU-rendered Linux desktop controller for the **Insta360 Link 2** webc
   - Runs inference asynchronously on a dedicated thread so 1080p60 preview never stalls on GPU readback.
   - Parallel integer bilinear NV12 compositing with L1-resident 1/8-res blur planes (~3.4 ms/frame at 1080p).
   - Automatically disabled if no supported WebGPU/Vulkan GPU is available.
+- **Virtual camera (`v4l2loopback`)** — Streams the processed feed (including background effects) directly to a `v4l2loopback` output device (`YUYV`, with `NV12` fallback) so Meet, Zoom, Slack, Discord, Firefox, and OBS can use it while the controller is running.
+  - Auto-starts on launch if a `v4l2loopback` device is already present; otherwise offers a one-click `pkexec modprobe` setup button in the **Effects** tab / bottom toolbar.
 - **Image, focus, white balance & filters** — Exposure EV, Auto/Manual Focus slider, Auto/Manual White Balance (Kelvin slider), Brightness, Contrast, Saturation, Sharpness, Hue, Power-line frequency (50/60 Hz), HDR toggle, and filter grid.
 - **Microphone & audio** — PipeWire/PulseAudio mute and volume control via `pactl`, plus camera audio capture mode & noise reduction controls.
 - **USB / UVC debug tab** — Read-only Extension Unit scanner (`GET_LEN`, `GET_INFO`, `GET_CUR` for units 9–11) and command log.
@@ -43,6 +45,7 @@ This app intentionally avoids risky camera operations:
   - `ffmpeg` — used as capture fallback and to decode custom background images
   - `pactl` (PipeWire/PulseAudio) — microphone mute/volume control
   - `zenity` — file dialog for custom background images
+  - `v4l2loopback` kernel module (optional) — required for virtual camera output
   - Vulkan / WebGPU-capable GPU driver — required for background effects
 - **Permissions** — read/write access to your camera's `/dev/video*` node (typically by being in the `video` group).
 
@@ -55,11 +58,28 @@ cargo build --release
 
 `build.rs` sets `-Wl,-rpath,$ORIGIN` on Linux so the binary automatically loads `libwebgpu_dawn.so` copied next to `target/release/insta360controller`.
 
+### Virtual Camera Setup (optional)
+
+```bash
+sudo modprobe v4l2loopback video_nr=10 card_label="Insta360 Link 2 Virtual" exclusive_caps=1
+```
+
+To persist across reboots, add `v4l2loopback` to `/etc/modules-load.d/v4l2loopback.conf` and:
+
+```text
+options v4l2loopback video_nr=10 card_label="Insta360 Link 2 Virtual" exclusive_caps=1
+```
+
+to `/etc/modprobe.d/v4l2loopback.conf`. When loaded, select **`Insta360 Link 2 Virtual`** as the camera in your video app.
+
 ### Tests
 
 ```bash
 # Runs WebGPU NCHW RVM warmup and 1080p compositing benchmark (requires a supported GPU)
 cargo test --release rvm_gpu_1080p_works_and_is_fast -- --nocapture
+
+# Runs NV12 -> YUYV virtual camera conversion tests
+cargo test --release vcam
 ```
 
 ### UI Demo Scenes
@@ -76,6 +96,7 @@ You can preview individual tabs without a camera attached using Rune's scene sup
 | `src/camera.rs` | V4L2 & `UVCIOC_CTRL_QUERY` driver thread, DeskView PTZ save/restore, read-only XU inspector |
 | `src/video.rs` | Low-latency GStreamer/ffmpeg `NV12` capture loop and persistent GPU frame pusher |
 | `src/background.rs` | Async `ort` WebGPU (`PreferredLayout::NCHW`) RVM engine and parallel integer NV12 compositor |
+| `src/vcam.rs` | Direct `v4l2loopback` V4L2 output writer (`YUYV` / `NV12`) and device discovery |
 | `src/audio.rs` | PipeWire/PulseAudio Insta360 microphone discovery and control |
 | `src/presets.rs` | Local JSON preset persistence |
 | `src/types.rs` | Shared enums, structs, and worker commands/events |

@@ -3,6 +3,7 @@ use crate::icons;
 use crate::presets;
 use crate::theme::{self, c, ts, ts_mono};
 use crate::types::*;
+use crate::vcam::{MODPROBE_HINT, VcamStatus};
 use crate::video::VideoCapture;
 use rune::{Align, Cx, El, Icon, ScrollSpec, Side, SurfaceFit, Waker, col, el, icon, row, text};
 
@@ -33,6 +34,7 @@ pub struct AppState {
     pub bg_image_name: Option<String>,
     pub gpu_available: bool,
     pub gpu_label: String,
+    pub vcam: VcamStatus,
     pub pending_bg_image: std::sync::Arc<std::sync::Mutex<Option<Option<std::path::PathBuf>>>>,
     pub waker: Option<Waker>,
 }
@@ -62,8 +64,39 @@ impl AppState {
             bg_image_name: None,
             gpu_available: false,
             gpu_label: "Checking GPU…".into(),
+            vcam: VcamStatus::default(),
             pending_bg_image: std::sync::Arc::new(std::sync::Mutex::new(None)),
             waker: None,
+        }
+    }
+
+    pub fn toggle_vcam(&mut self) {
+        let st = self.video.vcam.status();
+        if st.active {
+            self.video.vcam.stop();
+            self.vcam = self.video.vcam.status();
+            self.status_toast = Some("Virtual camera stopped".into());
+        } else if self.video.vcam.probe() {
+            match self.video.vcam.start() {
+                Ok(()) => {
+                    self.vcam = self.video.vcam.status();
+                    let dev = self.vcam.device_path.as_deref().unwrap_or("/dev/video10");
+                    self.status_toast = Some(format!("Virtual cam live on {dev}"));
+                }
+                Err(e) => {
+                    self.vcam = self.video.vcam.status();
+                    self.status_toast = Some(format!("Virtual cam: {e}"));
+                }
+            }
+        } else if !st.loading_module {
+            let waker = self.waker.clone();
+            self.status_toast = Some("Requesting permission to load v4l2loopback…".into());
+            self.video.vcam.load_module_async(move |_res| {
+                if let Some(w) = waker {
+                    w();
+                }
+            });
+            self.vcam = self.video.vcam.status();
         }
     }
 
@@ -279,6 +312,17 @@ impl AppState {
         self.gpu_available = true;
         self.gpu_label = "GPU (WebGPU / Vulkan)".into();
         self.bg_effect = BackgroundEffect::SoftBlur;
+        self.vcam = VcamStatus {
+            device_found: true,
+            active: true,
+            loading_module: false,
+            device_path: Some("/dev/video10".into()),
+            card_label: Some("Insta360 Link 2 Virtual".into()),
+            pixel_fmt: "YUYV".into(),
+            width: 1920,
+            height: 1080,
+            error: None,
+        };
     }
 }
 
@@ -288,6 +332,8 @@ pub fn setup(s: &mut AppState, waker: Waker) {
     if s.headless_mode {
         return;
     }
+    s.video.vcam.try_auto_start();
+    s.vcam = s.video.vcam.status();
     let worker = CameraHandle::spawn(waker);
     s.worker = Some(worker);
 }
@@ -301,6 +347,28 @@ pub fn poll(s: &mut AppState, _dt: f64, _tx: &mut rune::Tx) -> bool {
                 s.gpu_label = st.label.clone();
                 changed = true;
             }
+        }
+        let vst = s.video.vcam.status();
+        if vst.active != s.vcam.active
+            || vst.device_found != s.vcam.device_found
+            || vst.loading_module != s.vcam.loading_module
+            || vst.device_path != s.vcam.device_path
+            || vst.card_label != s.vcam.card_label
+            || vst.pixel_fmt != s.vcam.pixel_fmt
+            || vst.width != s.vcam.width
+            || vst.height != s.vcam.height
+            || vst.error != s.vcam.error
+        {
+            if vst.active && !s.vcam.active {
+                let dev = vst.device_path.as_deref().unwrap_or("/dev/video10");
+                s.status_toast = Some(format!("Virtual cam live on {dev}"));
+            } else if let Some(ref e) = vst.error {
+                if s.vcam.error.as_deref() != Some(e.as_str()) {
+                    s.status_toast = Some(format!("Virtual cam: {e}"));
+                }
+            }
+            s.vcam = vst;
+            changed = true;
         }
     }
     let picked_opt = s
@@ -489,6 +557,26 @@ fn video_stage(s: &AppState, p: &theme::Palette) -> El {
                 .fill(p.danger_soft)
                 .border(1.0, p.danger)
                 .child(text("Privacy On").font(ts(10.0, W_SEMI)).color(p.danger)),
+        );
+    }
+    if s.vcam.active {
+        let dev_tag = s
+            .vcam
+            .device_path
+            .as_deref()
+            .and_then(|d| d.rsplit('/').next())
+            .unwrap_or("VCam");
+        badges_left = badges_left.child(
+            el().px(8.0)
+                .py(2.0)
+                .radius(4.0)
+                .fill(p.accent_soft)
+                .border(1.0, p.accent)
+                .child(
+                    text(format!("VCam · {dev_tag}"))
+                        .font(ts(10.0, W_SEMI))
+                        .color(p.accent),
+                ),
         );
     }
 
@@ -697,9 +785,27 @@ fn bottom_bar(s: &AppState, p: &theme::Palette) -> El {
                 .color(if s.active_tab == SidebarTab::More { p.accent } else { p.text_dim }),
         );
 
+    let vcam_btn = el()
+        .key("vcam-btn")
+        .role("button")
+        .label("Toggle virtual camera")
+        .checked(s.vcam.active)
+        .focusable(true)
+        .size(36.0, 36.0)
+        .radius(18.0)
+        .fill(if s.vcam.active { p.accent_soft } else { p.card })
+        .border(1.0, if s.vcam.active { p.accent } else { p.border })
+        .center()
+        .on_press(|s: &mut AppState| s.toggle_vcam())
+        .child(
+            icon(&icons::VIRTUAL_CAM, 16.0)
+                .color(if s.vcam.active { p.accent } else { p.text_dim }),
+        );
+
     let right_group = row()
         .items_center()
         .gap(8.0)
+        .child(vcam_btn)
         .child(privacy_btn)
         .child(snap_btn)
         .child(usb_btn);
@@ -1818,12 +1924,103 @@ fn tab_effects(s: &AppState, p: &theme::Palette, k: &rune_kit::Kit) -> El {
         }))
         .child(audio_modes);
 
+    // 2b. Virtual Camera card (v4l2loopback output with live effects)
+    let vcam_badge = el()
+        .px(6.0)
+        .py(2.0)
+        .radius(4.0)
+        .fill(if s.vcam.active { p.accent_soft } else { p.control })
+        .border(1.0, if s.vcam.active { p.accent } else { p.border })
+        .child(
+            text(if s.vcam.active {
+                "Live"
+            } else if s.vcam.loading_module {
+                "Loading…"
+            } else if s.vcam.device_found {
+                "Ready"
+            } else {
+                "Setup"
+            })
+            .font(ts(9.0, W_SEMI))
+            .color(if s.vcam.active { p.accent } else { p.text_muted }),
+        );
+
+    let vcam_action_label = if s.vcam.active {
+        "Stop Virtual Camera"
+    } else if s.vcam.loading_module {
+        "Loading v4l2loopback…"
+    } else if s.vcam.device_found {
+        "Start Virtual Camera"
+    } else {
+        "Enable Virtual Camera"
+    };
+
+    let vcam_btn_card = el()
+        .key("vcam-card-toggle")
+        .role("button")
+        .label(vcam_action_label)
+        .focusable(true)
+        .w_full()
+        .h(30.0)
+        .radius(6.0)
+        .fill(if s.vcam.active { p.accent_soft } else { p.control })
+        .border(1.0, if s.vcam.active { p.accent } else { p.border })
+        .center()
+        .on_press(|s: &mut AppState| s.toggle_vcam())
+        .child(
+            text(vcam_action_label)
+                .font(ts(10.5, W_SEMI))
+                .color(if s.vcam.active { p.accent } else { p.text }),
+        );
+
+    let mut vcam_body = col().w_full().gap(6.0).child(vcam_btn_card);
+    if s.vcam.device_found || s.vcam.active {
+        let dev = s.vcam.device_path.as_deref().unwrap_or("/dev/video10");
+        let lbl = s.vcam.card_label.as_deref().unwrap_or("Virtual Camera");
+        let meta = if s.vcam.active && s.vcam.width > 0 {
+            format!("{dev} · {lbl} · {}×{} {}", s.vcam.width, s.vcam.height, s.vcam.pixel_fmt)
+        } else {
+            format!("{dev} · {lbl}")
+        };
+        vcam_body = vcam_body.child(
+            text(meta)
+                .font(ts_mono(9.0))
+                .color(p.text_muted)
+                .wrap(),
+        );
+    } else {
+        vcam_body = vcam_body
+            .child(
+                text("Exposes this feed (with background effects) to Meet, Zoom, OBS & Slack via v4l2loopback.")
+                    .font(ts(9.5, W_REG))
+                    .color(p.text_muted)
+                    .wrap(),
+            )
+            .child(
+                el().w_full()
+                    .padding(6.0)
+                    .radius(5.0)
+                    .fill(p.panel)
+                    .border(1.0, p.border)
+                    .child(text(MODPROBE_HINT).font(ts_mono(8.5)).color(p.text_dim).wrap()),
+            );
+    }
+    if let Some(ref err) = s.vcam.error {
+        vcam_body = vcam_body.child(
+            text(err.as_str())
+                .font(ts(9.0, W_REG))
+                .color(p.danger)
+                .wrap(),
+        );
+    }
+
     col()
         .key("tab-effects-body")
         .w_full()
         .gap(12.0)
         .child(section_card("Image & Exposure", None, main_effects, p))
         .child(section_card("Background", Some(gpu_badge), bg_content, p))
+        .child(section_card("Virtual Camera", Some(vcam_badge), vcam_body, p))
         .child(section_card("Filter", None, filter_grid, p))
         .child(section_card("Audio & Microphone", None, audio_content, p))
 }

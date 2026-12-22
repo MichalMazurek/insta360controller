@@ -6,6 +6,7 @@ mod presets;
 mod theme;
 mod types;
 mod ui;
+mod vcam;
 mod video;
 
 use rune::AppSpec;

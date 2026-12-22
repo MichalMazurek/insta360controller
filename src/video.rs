@@ -1,6 +1,7 @@
 use crate::background::{
     BackgroundEngine, BgConfig, GpuBgStatus, shared_bg_config, shared_gpu_status,
 };
+use crate::vcam::VirtualCamera;
 use rune::native_surface::{ByteFrame, ColorInfo, Format};
 use rune::{NativeSurface, Waker};
 use std::io::Read;
@@ -21,6 +22,7 @@ pub struct VideoCapture {
     pub surface: NativeSurface,
     pub bg_config: Arc<Mutex<BgConfig>>,
     pub gpu_status: Arc<Mutex<GpuBgStatus>>,
+    pub vcam: VirtualCamera,
     want_snapshot: Arc<AtomicBool>,
     latest_nv12: Arc<Mutex<Option<Nv12Frame>>>,
     frame_counter: Arc<AtomicU64>,
@@ -45,6 +47,7 @@ impl VideoCapture {
             surface,
             bg_config: shared_bg_config(),
             gpu_status: shared_gpu_status(),
+            vcam: VirtualCamera::new(),
             want_snapshot: Arc::new(AtomicBool::new(false)),
             latest_nv12: Arc::new(Mutex::new(None)),
             frame_counter: Arc::new(AtomicU64::new(0)),
@@ -82,6 +85,7 @@ impl VideoCapture {
         let push_latest = self.latest_nv12.clone();
         let push_bg_cfg = self.bg_config.clone();
         let push_gpu_status = self.gpu_status.clone();
+        let push_vcam = self.vcam.clone();
         let push_want_snap = self.want_snapshot.clone();
         let counter = self.frame_counter.clone();
         let surface = self.surface.clone();
@@ -134,6 +138,7 @@ impl VideoCapture {
                             engine.apply_nv12(w, h, &mut y_plane, &mut uv_plane, &cfg);
                         }
                     }
+                    push_vcam.submit_nv12(w, h, &y_plane, &uv_plane);
                     if push_want_snap.swap(false, Ordering::AcqRel) {
                         if let Ok(mut l) = push_latest.lock() {
                             *l = Some((w, h, y_plane.clone(), uv_plane.clone()));
@@ -322,6 +327,7 @@ impl VideoCapture {
 
     pub fn stop(&mut self) {
         self.stop_reader();
+        self.vcam.stop();
         self.push_stop.store(true, Ordering::SeqCst);
         self.mailbox.1.notify_all();
         if let Some(handle) = self.push_thread.take() {

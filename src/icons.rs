@@ -94,3 +94,8 @@ pub const USB: Icon = Icon::svg(
     "usb",
     r#"<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="19" r="2"/><path d="M12 17V5"/><path d="M10 7l2-2 2 2"/><path d="M12 13l-4-2V8.5"/><circle cx="8" cy="7.5" r="1.2"/><path d="M12 12l4-2V7.5"/><rect x="15" y="5.5" width="2.2" height="2.2" rx="0.3"/></svg>"#,
 );
+
+pub const VIRTUAL_CAM: Icon = Icon::svg(
+    "virtual-cam",
+    r#"<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="2.2"/><path d="M7.8 16.2a6 6 0 0 1 0-8.4"/><path d="M16.2 7.8a6 6 0 0 1 0 8.4"/><path d="M4.9 19.1a10 10 0 0 1 0-14.2"/><path d="M19.1 4.9a10 10 0 0 1 0 14.2"/></svg>"#,
+);
