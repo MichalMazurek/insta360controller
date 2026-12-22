@@ -2,6 +2,12 @@
 
 A native, GPU-rendered Linux desktop controller for the **Insta360 Link 2** webcam, built in Rust with [`anomalyco/rune`](https://github.com/anomalyco/rune) and direct V4L2 + UVC Extension Unit (`UVCIOC_CTRL_QUERY`) control — no root required (just standard `video` group access).
 
+## Demo Video
+
+[![Watch the insta360controller demo video](docs/screenshots/promo-poster.png)](https://github.com/MichalMazurek/insta360controller/releases/download/v0.1.0/insta360controller-promo.mp4)
+
+[▶ Watch / Download `insta360controller-promo.mp4`](https://github.com/MichalMazurek/insta360controller/releases/download/v0.1.0/insta360controller-promo.mp4) (1080p, 24s, 4.5 MB — hosted on the [`v0.1.0` release](https://github.com/MichalMazurek/insta360controller/releases/tag/v0.1.0)).
+
 ## Screenshots
 
 ### View Controls, Presets & Resolution Popup
