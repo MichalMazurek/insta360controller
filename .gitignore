@@ -1,4 +1,5 @@
 /target
 *.png
+!docs/screenshots/*.png
 *.mp4
 *.json.tmp

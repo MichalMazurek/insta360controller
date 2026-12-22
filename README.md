@@ -2,6 +2,17 @@
 
 A native, GPU-rendered Linux desktop controller for the **Insta360 Link 2** webcam, built in Rust with [`anomalyco/rune`](https://github.com/anomalyco/rune) and direct V4L2 + UVC Extension Unit (`UVCIOC_CTRL_QUERY`) control — no root required (just standard `video` group access).
 
+## Screenshots
+
+### View Controls, Presets & Resolution Popup
+![View controls and resolution popup](docs/screenshots/view-controls.png)
+
+### Effects, Focus/WB & GPU Background Matting
+![Effects, focus, white balance, and GPU background controls](docs/screenshots/effects-and-background.png)
+
+### USB / UVC Read-Only Debug Inspector
+![USB/UVC read-only debug inspector](docs/screenshots/usb-debug.png)
+
 ## Features
 
 - **Low-latency live preview** — GStreamer `NV12` MJPEG pipeline (`queue max-size-buffers=1 leaky=downstream`) with an `ffmpeg` fallback, floating resolution & FPS switcher (`4K`, `1080p60`, `720p60`), and PNG snapshot capture.
