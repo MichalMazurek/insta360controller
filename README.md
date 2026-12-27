@@ -35,6 +35,7 @@ A native, GPU-rendered Linux desktop controller for the **Insta360 Link 2** webc
 - **Image, focus, white balance & filters** — Exposure EV, Auto/Manual Focus slider, Auto/Manual White Balance (Kelvin slider), Brightness, Contrast, Saturation, Sharpness, Hue, Power-line frequency (50/60 Hz), HDR toggle, and filter grid.
 - **Microphone & audio** — PipeWire/PulseAudio mute and volume control via `pactl`, plus camera audio capture mode & noise reduction controls.
 - **USB / UVC debug tab** — Read-only Extension Unit scanner (`GET_LEN`, `GET_INFO`, `GET_CUR` for units 9–11) and command log.
+- **System tray & minimize-to-tray** — Native Linux StatusNotifierItem (`com.canonical.dbusmenu`) tray icon with live color indicator (emerald when Virtual Camera is live, red when Privacy Mode is on), click-to-toggle window, quick-toggle menu, and a **Minimize to Tray** header button. Closing the window hides it while camera, background effects, and virtual camera keep running.
 
 ## Safety
 
@@ -103,6 +104,7 @@ You can preview individual tabs without a camera attached using Rune's scene sup
 | `src/video.rs` | Low-latency GStreamer/ffmpeg `NV12` capture loop and persistent GPU frame pusher |
 | `src/background.rs` | Async `ort` WebGPU (`PreferredLayout::NCHW`) RVM engine and parallel integer NV12 compositor |
 | `src/vcam.rs` | Direct `v4l2loopback` V4L2 output writer (`YUYV` / `NV12`) and device discovery |
+| `src/tray.rs` | Native Linux StatusNotifierItem tray icon, live menu sync, and window hide/show |
 | `src/audio.rs` | PipeWire/PulseAudio Insta360 microphone discovery and control |
 | `src/presets.rs` | Local JSON preset persistence |
 | `src/types.rs` | Shared enums, structs, and worker commands/events |
@@ -111,6 +113,10 @@ You can preview individual tabs without a camera attached using Rune's scene sup
 
 - **WebGPU `NHWC` vs `NCHW`:** On Linux Dawn/Vulkan, ONNX Runtime (`ort 2.0.0-rc.15`) defaults the WebGPU execution provider to `NHWC`, which produced corrupted/inverted masks (`MAE ≈ 0.50`, `max_err = 1.0`) for both RVM and MODNet. Setting `PreferredLayout::NCHW` matches the CPU FP32 reference (`MAE = 0.0000`, `max_err = 0.0000`).
 - **Hardware tested:** Insta360 Link 2 (`2e1a:4c04`, firmware `v3.2.7.8_build2`) on Linux (NVIDIA RTX 5090, Vulkan 1.4).
+
+## Versioning & Changelog
+
+This project uses **CalVer** (`YYYY.MM.DD`, tagged as `vYYYY.MM.DD`). See [CHANGELOG.md](CHANGELOG.md) for release notes.
 
 ## License & Credits
 

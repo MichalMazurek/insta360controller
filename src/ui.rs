@@ -2,6 +2,7 @@ use crate::camera::CameraHandle;
 use crate::icons;
 use crate::presets;
 use crate::theme::{self, c, ts, ts_mono};
+use crate::tray::{TrayHandle, TraySnapshot};
 use crate::types::*;
 use crate::vcam::{MODPROBE_HINT, VcamStatus};
 use crate::video::VideoCapture;
@@ -36,6 +37,8 @@ pub struct AppState {
     pub gpu_label: String,
     pub vcam: VcamStatus,
     pub hovered_btn: Option<&'static str>,
+    pub app_handle: Option<rune::AppHandle<AppState>>,
+    pub tray: Option<TrayHandle>,
     pub pending_bg_image: std::sync::Arc<std::sync::Mutex<Option<Option<std::path::PathBuf>>>>,
     pub waker: Option<Waker>,
 }
@@ -67,6 +70,8 @@ impl AppState {
             gpu_label: "Checking GPU…".into(),
             vcam: VcamStatus::default(),
             hovered_btn: None,
+            app_handle: None,
+            tray: None,
             pending_bg_image: std::sync::Arc::new(std::sync::Mutex::new(None)),
             waker: None,
         }
@@ -102,6 +107,37 @@ impl AppState {
         }
     }
 
+    pub fn toggle_privacy(&mut self) {
+        let next = !self.cam.privacy_mode;
+        self.cam.privacy_mode = next;
+        self.status_toast = Some(if next { "Privacy enabled" } else { "Privacy disabled" }.into());
+        self.send(WorkerCommand::SetPrivacy(next));
+        let vis = self.app_handle.as_ref().map(|h| h.is_visible()).unwrap_or(true);
+        self.sync_tray(vis);
+    }
+
+    pub fn toggle_mic_mute(&mut self) {
+        let next = !self.cam.mic_muted;
+        self.cam.mic_muted = next;
+        self.send(WorkerCommand::SetMicMute(next));
+        let vis = self.app_handle.as_ref().map(|h| h.is_visible()).unwrap_or(true);
+        self.sync_tray(vis);
+    }
+
+    pub fn sync_tray(&self, visible: bool) {
+        if let Some(ref tray) = self.tray {
+            tray.sync(TraySnapshot {
+                visible,
+                connected: self.cam.connected,
+                vcam_active: self.vcam.active,
+                privacy_mode: self.cam.privacy_mode,
+                mic_muted: self.cam.mic_muted,
+                gpu_available: self.gpu_available,
+                bg_effect: self.bg_effect,
+            });
+        }
+    }
+
     pub fn set_bg_effect(&mut self, effect: BackgroundEffect) {
         if !self.gpu_available {
             return;
@@ -111,6 +147,8 @@ impl AppState {
             cfg.effect = effect;
         }
         self.status_toast = Some(format!("Background: {}", effect.label()));
+        let vis = self.app_handle.as_ref().map(|h| h.is_visible()).unwrap_or(true);
+        self.sync_tray(vis);
     }
 
     pub fn send(&self, cmd: WorkerCommand) {
@@ -424,6 +462,10 @@ pub fn poll(s: &mut AppState, _dt: f64, _tx: &mut rune::Tx) -> bool {
             }
         }
     }
+    if !s.headless_mode {
+        let vis = s.app_handle.as_ref().map(|h| h.is_visible()).unwrap_or(true);
+        s.sync_tray(vis);
+    }
     changed
 }
 
@@ -483,13 +525,19 @@ pub fn view(s: &AppState, _cx: &mut Cx<AppState>) -> El {
             }
             "snapshot-btn" => "Save Snapshot (PNG)",
             "usb-debug-btn" => "USB / UVC Debug",
+            "tray-hide-btn" => "Minimize to Tray",
             _ => "",
         };
         if !tip_text.is_empty() {
+            let placement = if key == "tray-hide-btn" {
+                Placement::Bottom
+            } else {
+                Placement::Top
+            };
             let mut tip_layer = Vec::new();
             Tooltip::new(format!("{key}-tip"))
                 .anchor_key(key)
-                .placement(Placement::Top)
+                .placement(placement)
                 .gutter(8.0)
                 .open(true)
                 .label(tip_text)
@@ -545,6 +593,34 @@ fn header_bar(s: &AppState, p: &theme::Palette) -> El {
                 .fill(p.accent_soft)
                 .border(1.0, p.accent)
                 .child(text(toast.as_str()).font(ts(10.5, W_MED)).color(p.accent)),
+        );
+    }
+
+    if s.tray.is_some() || s.headless_mode {
+        right = right.child(
+            el().key("tray-hide-btn")
+                .role("button")
+                .label("Minimize to tray")
+                .focusable(true)
+                .size(28.0, 28.0)
+                .radius(7.0)
+                .fill(p.card)
+                .border(1.0, p.border)
+                .center()
+                .on_hover_change(|s: &mut AppState, on, _| {
+                    if on {
+                        s.hovered_btn = Some("tray-hide-btn");
+                    } else if s.hovered_btn == Some("tray-hide-btn") {
+                        s.hovered_btn = None;
+                    }
+                })
+                .on_press(|s: &mut AppState| {
+                    if let Some(ref h) = s.app_handle {
+                        h.hide();
+                        s.sync_tray(false);
+                    }
+                })
+                .child(icon(&icons::TRAY_HIDE, 14.0).color(p.text_dim)),
         );
     }
 
@@ -771,12 +847,7 @@ fn bottom_bar(s: &AppState, p: &theme::Palette) -> El {
                 s.hovered_btn = None;
             }
         })
-        .on_press(|s: &mut AppState| {
-            let next = !s.cam.privacy_mode;
-            s.cam.privacy_mode = next;
-            s.status_toast = Some(if next { "Privacy enabled" } else { "Privacy disabled" }.into());
-            s.send(WorkerCommand::SetPrivacy(next));
-        })
+        .on_press(|s: &mut AppState| s.toggle_privacy())
         .child(
             icon(&icons::PRIVACY, 16.0)
                 .color(if s.cam.privacy_mode { p.danger } else { p.text_dim }),
